@@ -20,11 +20,10 @@ new CloudwatchAlarmAutoRcaStack(app, 'CloudwatchAlarmAutoRcaStack', {
 
   // ── DingTalk enterprise app (for bot conversation, optional) ─────────────
   // Get from DingTalk Open Platform → 企业内部应用 → 凭证与基础信息.
+  // HTTP outgoing 回调验签用同一个 appSecret（sign = base64(HMAC-SHA256(
+  // appSecret, `${timestamp}\n${appSecret}`))），无需单独的事件 token。
   dingtalkAppKey: app.node.tryGetContext('dingtalkAppKey') || process.env.DINGTALK_APP_KEY,
   dingtalkAppSecret: app.node.tryGetContext('dingtalkAppSecret') || process.env.DINGTALK_APP_SECRET,
-  // 钉钉事件订阅的回调签名 token (event subscription Aes Key/Token)
-  dingtalkAppToken: app.node.tryGetContext('dingtalkAppToken') || process.env.DINGTALK_APP_TOKEN,
-  dingtalkAppAesKey: app.node.tryGetContext('dingtalkAppAesKey') || process.env.DINGTALK_APP_AES_KEY,
 
   // ── DevOps Agent ─────────────────────────────────────────────────────────
   agentSpaceId: app.node.tryGetContext('agentSpaceId') || process.env.AGENT_SPACE_ID,
