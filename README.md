@@ -6,10 +6,8 @@ CloudWatch 告警触发时，系统自动调用 DevOps Agent 进行根因调查�
 通过钉钉自定义机器人推送告警与根因/修复计划。同时提供钉钉企业应用 Bot，支持群里 @机器人
 与 DevOps Agent 对话、触发改善计划、发起根因调查。
 
-> 架构与逻辑迁移自 [aws-devops-agent](https://github.com/xitingy1123/aws-devops-agent) 的飞书版本，
+> 架构与逻辑迁移自飞书版项目 [devops-agent-feishu-integration](https://github.com/xingyuan303/devops-agent-feishu-integration)，
 > 通知与 Bot 部分替换为钉钉实现。
->
-> 旧版（Python + ECS Fargate Stream Bot）见 `python-stream-impl` 分支。
 
 ---
 
