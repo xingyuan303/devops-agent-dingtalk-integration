@@ -72,7 +72,7 @@ CloudWatch 告警触发时，系统自动调用 DevOps Agent 进行根因调查�
 - 已创建 AWS DevOps Agent Space
 
 > **注意**：本项目用 `@aws-sdk/client-devops-agent` npm 包（已内置 DevOps Agent API 定义），
-> **不需要**像旧 Python 版那样手动注入 botocore service model 或跑 prebuild。
+> 无需手动注入 service model，开箱即用。
 
 ---
 
