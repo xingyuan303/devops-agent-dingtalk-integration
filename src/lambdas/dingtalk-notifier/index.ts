@@ -78,13 +78,22 @@ export const handler = async (event: DingTalkNotifierInput): Promise<DingTalkNot
   if (webhookCredentials.length > 0) {
     targets = webhookCredentials;
   } else {
-    // Route based on alarm namespace + resource tags
+    // Route based on alarm namespace + resource tags + alarmName
     const config = await configManager.getConfig();
     const firstAlarm =
       rcaReport.alarmSummary.alarms.length > 0 ? rcaReport.alarmSummary.alarms[0] : undefined;
     const alarmNamespace = firstAlarm?.namespace ?? '';
-    const alarmTags = await fetchResourceTags(firstAlarm?.resource ?? '');
-    targets = routeWebhooks(alarmNamespace, alarmTags, config.dingtalkWebhooks);
+    // 仅当有 webhook 按 tag 路由时才调用 Tagging API。
+    const needsTags = config.dingtalkWebhooks.some((w) =>
+      w.routingRules.some((r) => r.field === 'tag')
+    );
+    const alarmTags = needsTags ? await fetchResourceTags(firstAlarm?.resource ?? '') : {};
+    targets = routeWebhooks(
+      alarmNamespace,
+      alarmTags,
+      config.dingtalkWebhooks,
+      firstAlarm?.alarmName ?? ''
+    );
   }
 
   const messages: DingTalkMessage[] = formatDingTalkMessages(rcaReport, notificationType);

@@ -74,6 +74,11 @@ export interface AlarmRouterOutput {
   resourceArn: string;
   filtered: boolean;
   filterReason?: string;
+  /**
+   * 资源的 AWS 标签，仅当存在 tag 类型过滤规则时由 alarm-router 填充。
+   * 供 `tag` 过滤类型使用。
+   */
+  tags?: Record<string, string>;
 }
 
 // -----------------------------------------------------------------------------
@@ -345,7 +350,7 @@ export interface AlarmFilterRule {
 }
 
 export interface WebhookRoutingRule {
-  field: 'namespace' | 'tag';
+  field: 'namespace' | 'tag' | 'alarmName';
   pattern: string;
   match: 'equals' | 'contains' | 'regex';
 }

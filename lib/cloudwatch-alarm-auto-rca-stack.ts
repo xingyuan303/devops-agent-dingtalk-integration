@@ -221,10 +221,12 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
       fn.addToRolePolicy(metricsPolicy)
     );
 
-    // DingTalkNotifier reads resource tags for tag-based webhook routing
-    dingtalkNotifierFn.addToRolePolicy(
-      new iam.PolicyStatement({ actions: ['tag:GetResources'], resources: ['*'] })
-    );
+    // Resource Groups Tagging API — tag-based webhook routing (DingTalkNotifier)
+    // and tag-based alarm filtering (AlarmRouter). tag:GetResources has no
+    // resource-level scoping; each Lambda only calls it when a tag rule exists.
+    const tagReadPolicy = new iam.PolicyStatement({ actions: ['tag:GetResources'], resources: ['*'] });
+    dingtalkNotifierFn.addToRolePolicy(tagReadPolicy);
+    alarmRouterFn.addToRolePolicy(tagReadPolicy);
 
     const webhookSecretName =
       props?.devopsAgentWebhookSecretName ?? 'cloudwatch-alarm-auto-rca/devops-agent-webhook';

@@ -22,10 +22,14 @@ function matchPattern(value: string, pattern: string, matchType: 'equals' | 'con
 function matchesRule(
   rule: WebhookRoutingRule,
   alarmNamespace: string,
-  alarmTags: Record<string, string>
+  alarmTags: Record<string, string>,
+  alarmName: string
 ): boolean {
   if (rule.field === 'namespace') {
     return matchPattern(alarmNamespace, rule.pattern, rule.match);
+  }
+  if (rule.field === 'alarmName') {
+    return matchPattern(alarmName, rule.pattern, rule.match);
   }
   if (rule.field === 'tag') {
     const separatorIndex = rule.pattern.indexOf('=');
@@ -42,11 +46,12 @@ function matchesRule(
 function webhookMatches(
   config: DingTalkWebhookConfig,
   alarmNamespace: string,
-  alarmTags: Record<string, string>
+  alarmTags: Record<string, string>,
+  alarmName: string
 ): boolean {
   // 空 routingRules → catch-all
   if (config.routingRules.length === 0) return true;
-  return config.routingRules.some((rule) => matchesRule(rule, alarmNamespace, alarmTags));
+  return config.routingRules.some((rule) => matchesRule(rule, alarmNamespace, alarmTags, alarmName));
 }
 
 /**
@@ -64,11 +69,12 @@ function webhookMatches(
 export function routeWebhooks(
   alarmNamespace: string,
   alarmTags: Record<string, string>,
-  webhookConfigs: DingTalkWebhookConfig[]
+  webhookConfigs: DingTalkWebhookConfig[],
+  alarmName: string = ''
 ): DingTalkWebhookCredential[] {
   if (webhookConfigs.length === 0) return [];
 
-  const matched = webhookConfigs.filter((c) => webhookMatches(c, alarmNamespace, alarmTags));
+  const matched = webhookConfigs.filter((c) => webhookMatches(c, alarmNamespace, alarmTags, alarmName));
   const chosen = matched.length > 0 ? matched : webhookConfigs;
 
   return chosen.map((c) => ({ url: c.url, secret: c.secret }));
