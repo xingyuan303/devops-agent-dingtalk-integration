@@ -42,7 +42,7 @@ CloudWatch 告警触发时，系统自动调用 DevOps Agent 进行根因调查�
 ## 功能特性
 
 - **自动告警捕获**：EventBridge 捕获 CloudWatch ALARM 状态变化
-- **智能过滤 + 聚合**：all/custom 选择模式 + namespace/正则过滤；同资源 2 分钟聚合
+- **智能过滤 + 聚合**：all/custom 选择模式 + namespace / 正则 / 资源标签过滤；同资源 2 分钟聚合
 - **自动根因分析**：HMAC webhook 触发 DevOps Agent，事件驱动回流（不占用 Lambda 计费时长）
 - **双卡片推送**：第一条根因分析卡片，第二条修复计划卡片
 - **钉钉 Bot 对话**：群里 @机器人 与 DevOps Agent 多轮对话
@@ -112,7 +112,7 @@ aws devops-agent list-agent-spaces --region us-east-1 \
 ```bash
 aws secretsmanager create-secret \
   --region us-east-1 \
-  --name cloudwatch-alarm-auto-rca/devops-agent-webhook \
+  --name cloudwatch-alarm-auto-rca-dingtalk/devops-agent-webhook \
   --secret-string '{"url":"https://event-ai.us-east-1.api.aws/webhook/generic/<id>","secret":"<HMAC-secret>"}'
 ```
 
@@ -131,6 +131,8 @@ npx cdk bootstrap aws://<account-ID>/us-east-1
 ```
 
 ### 步骤五：部署
+
+> **与飞书版并存部署（同账号同区域）**：本栈已做资源隔离——栈名 `CloudwatchAlarmAutoRcaDingtalkStack`、SSM 参数 `/cloudwatch-alarm-auto-rca-dingtalk/config`、secret `cloudwatch-alarm-auto-rca-dingtalk/...`、指标命名空间 `CloudWatchAlarmAutoRCA-DingTalk`、`aws.aidevops` 事件按本栈 `agentSpaceId` 过滤，均不与飞书栈冲突。**部署前先跑 `npx cdk diff` 确认全部为新建资源、无飞书资源被删改。** 注意：告警捕获规则（`aws.cloudwatch`）两栈都会触发，即每个告警飞书和钉钉都会各自 RCA 并通知（双跑预期行为）。
 
 ```bash
 # 完整部署（告警推送 + 对话 Bot）
@@ -157,7 +159,7 @@ npx cdk deploy \
 | `dingtalkAppKey` | ❌ | 企业应用 App Key（部署 Bot 必填） |
 | `dingtalkAppSecret` | ❌ | 企业应用 App Secret（部署 Bot 必填） |
 | `deployDingtalkBot` | ❌ | `false` 关闭 Bot，默认按 AppKey/Secret 是否提供自动判断 |
-| `devopsAgentWebhookSecretName` | ❌ | Secrets Manager secret 名，默认 `cloudwatch-alarm-auto-rca/devops-agent-webhook` |
+| `devopsAgentWebhookSecretName` | ❌ | Secrets Manager secret 名，默认 `cloudwatch-alarm-auto-rca-dingtalk/devops-agent-webhook` |
 
 ### 步骤六：回填钉钉消息接收地址（仅 Bot）
 
@@ -193,12 +195,12 @@ aws cloudwatch set-alarm-state \
 根因分析卡片推到钉钉群 → 几分钟后修复计划卡片单独推送。
 
 默认 `alarmSelectionMode='all'`（所有 ALARM 都触发）。改 SSM Parameter
-`/cloudwatch-alarm-auto-rca/config` 即可热更新筛选规则，无需重新部署：
+`/cloudwatch-alarm-auto-rca-dingtalk/config` 即可热更新筛选规则，无需重新部署：
 
 ```bash
 # 只 RCA 指定告警（白名单）
 aws ssm put-parameter --region us-east-1 \
-  --name /cloudwatch-alarm-auto-rca/config --overwrite --type String \
+  --name /cloudwatch-alarm-auto-rca-dingtalk/config --overwrite --type String \
   --value '{"version":"1.0.0","alarmSelectionMode":"custom","selectedAlarmNames":["EC2-HighCPU"],"alarmFilters":[],"dingtalkWebhooks":[{"url":"https://oapi.dingtalk.com/robot/send?access_token=xxx","secret":"SECxxx","name":"默认群","routingRules":[]}],"rcaTimeout":600,"retryPolicy":{"maxRetries":1,"initialDelay":5,"backoffMultiplier":2},"groupingWindow":120,"enabledNamespaces":["AWS/EC2","AWS/RDS"],"retentionDays":90}'
 ```
 
@@ -208,8 +210,9 @@ aws ssm put-parameter --region us-east-1 \
 |---|---|---|
 | `namespace` | 指标 namespace 完全相等 | `"AWS/EC2"` |
 | `name_pattern` | 告警名正则 | `"^prod-.*"` |
+| `tag` | 资源 AWS 标签（key=value），仅当存在 tag 规则时才查 Tagging API | `"project=alpha"` |
 
-多群路由：在 `dingtalkWebhooks[].routingRules` 里按 namespace/tag 把不同告警路由到不同群。
+多群路由：在 `dingtalkWebhooks[].routingRules` 里按 `namespace` / `tag` / `alarmName` 三种字段把不同告警路由到不同群（`field` + `pattern` + `match`，match 支持 equals/contains/regex）。
 
 ### 2. 钉钉 Bot 对话
 
