@@ -17,7 +17,7 @@ import {
 const configManager = new ConfigManager();
 const cloudWatchClient = new CloudWatchClient({});
 
-const METRIC_NAMESPACE = 'CloudWatchAlarmAutoRCA';
+const METRIC_NAMESPACE = 'CloudWatchAlarmAutoRCA-DingTalk';
 
 async function emitMetrics(sentCount: number, failedCount: number): Promise<void> {
   const timestamp = new Date();

@@ -5,7 +5,7 @@ import { parseAlarmEvent } from './parser';
 import { shouldProcessAlarm } from './filter';
 import { fetchResourceTags } from '../../shared/resource-tags';
 
-const METRIC_NAMESPACE = 'CloudWatchAlarmAutoRCA';
+const METRIC_NAMESPACE = 'CloudWatchAlarmAutoRCA-DingTalk';
 
 const cloudWatchClient = new CloudWatchClient({});
 const configManager = new ConfigManager();

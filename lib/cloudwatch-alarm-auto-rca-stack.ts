@@ -91,7 +91,7 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
     // =========================================================================
 
     const configParameter = new ssm.StringParameter(this, 'SystemConfig', {
-      parameterName: '/cloudwatch-alarm-auto-rca/config',
+      parameterName: '/cloudwatch-alarm-auto-rca-dingtalk/config',
       description: 'CloudWatch Alarm Auto RCA system configuration (DingTalk)',
       stringValue: JSON.stringify({
         version: '1.0.0',
@@ -125,7 +125,7 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
       ALARM_GROUP_TABLE_NAME: alarmGroupTable.tableName,
       DEAD_LETTER_TABLE_NAME: deadLetterTable.tableName,
       CHAT_INVESTIGATION_MAPPING_TABLE_NAME: chatInvestigationMappingTable.tableName,
-      SSM_CONFIG_PATH: '/cloudwatch-alarm-auto-rca/config',
+      SSM_CONFIG_PATH: '/cloudwatch-alarm-auto-rca-dingtalk/config',
     };
 
     const bundling = { minify: true, sourceMap: false, target: 'node20', externalModules: [] };
@@ -162,7 +162,7 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
         ...sharedEnv,
         AGENT_SPACE_ID: props.agentSpaceId,
         DEVOPS_AGENT_WEBHOOK_SECRET_ID:
-          props?.devopsAgentWebhookSecretName ?? 'cloudwatch-alarm-auto-rca/devops-agent-webhook',
+          props?.devopsAgentWebhookSecretName ?? 'cloudwatch-alarm-auto-rca-dingtalk/devops-agent-webhook',
       },
       bundling,
       description: 'Triggers AWS DevOps Agent investigation via webhook (waitForTaskToken)',
@@ -215,7 +215,7 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
     const metricsPolicy = new iam.PolicyStatement({
       actions: ['cloudwatch:PutMetricData'],
       resources: ['*'],
-      conditions: { StringEquals: { 'cloudwatch:namespace': 'CloudWatchAlarmAutoRCA' } },
+      conditions: { StringEquals: { 'cloudwatch:namespace': 'CloudWatchAlarmAutoRCA-DingTalk' } },
     });
     [alarmRouterFn, alarmGrouperFn, rcaAnalyzerFn, dingtalkNotifierFn, investigationEventHandlerFn].forEach((fn) =>
       fn.addToRolePolicy(metricsPolicy)
@@ -229,7 +229,7 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
     alarmRouterFn.addToRolePolicy(tagReadPolicy);
 
     const webhookSecretName =
-      props?.devopsAgentWebhookSecretName ?? 'cloudwatch-alarm-auto-rca/devops-agent-webhook';
+      props?.devopsAgentWebhookSecretName ?? 'cloudwatch-alarm-auto-rca-dingtalk/devops-agent-webhook';
     const webhookSecret = secretsmanager.Secret.fromSecretNameV2(
       this,
       'DevOpsAgentWebhookSecret',
@@ -306,9 +306,12 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
           'Mitigation Timed Out',
           'Mitigation Cancelled',
         ],
+        // Scope to THIS stack's agent space so a co-deployed feishu stack
+        // (sharing the aws.aidevops source) doesn't cross-trigger this handler.
+        detail: { metadata: { agent_space_id: [props.agentSpaceId] } },
       },
       description:
-        'Captures terminal DevOps Agent investigation/mitigation events. Phase 1 wakes SFN; phase 2 dispatches follow-up DingTalk card.',
+        'Captures terminal DevOps Agent investigation/mitigation events for this agent space. Phase 1 wakes SFN; phase 2 dispatches follow-up DingTalk card.',
     });
     investigationRule.addTarget(new targets.LambdaFunction(investigationEventHandlerFn));
 
@@ -316,7 +319,7 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
     // CloudWatch Alarms
     // =========================================================================
 
-    const metricNamespace = 'CloudWatchAlarmAutoRCA';
+    const metricNamespace = 'CloudWatchAlarmAutoRCA-DingTalk';
 
     new cloudwatch.Alarm(this, 'WorkflowFailureAlarm', {
       metric: new cloudwatch.Metric({

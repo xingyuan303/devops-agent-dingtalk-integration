@@ -5,7 +5,7 @@ import { CloudwatchAlarmAutoRcaStack } from '../lib/cloudwatch-alarm-auto-rca-st
 
 const app = new cdk.App();
 
-new CloudwatchAlarmAutoRcaStack(app, 'CloudwatchAlarmAutoRcaStack', {
+new CloudwatchAlarmAutoRcaStack(app, 'CloudwatchAlarmAutoRcaDingtalkStack', {
   env: {
     account: process.env.CDK_DEFAULT_ACCOUNT,
     region: process.env.CDK_DEFAULT_REGION,
@@ -28,7 +28,7 @@ new CloudwatchAlarmAutoRcaStack(app, 'CloudwatchAlarmAutoRcaStack', {
   // ── DevOps Agent ─────────────────────────────────────────────────────────
   agentSpaceId: app.node.tryGetContext('agentSpaceId') || process.env.AGENT_SPACE_ID,
   devopsAgentWebhookSecretName: app.node.tryGetContext('devopsAgentWebhookSecretName') ||
-    'cloudwatch-alarm-auto-rca/devops-agent-webhook',
+    'cloudwatch-alarm-auto-rca-dingtalk/devops-agent-webhook',
 
   // ── Feature flags ────────────────────────────────────────────────────────
   // Disable bot deployment if you only need alarm push (saves cost).

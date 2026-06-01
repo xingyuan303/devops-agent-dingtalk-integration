@@ -57,7 +57,7 @@ import {
   DingTalkNotifierInput,
 } from '../../shared/types';
 
-const METRIC_NAMESPACE = 'CloudWatchAlarmAutoRCA';
+const METRIC_NAMESPACE = 'CloudWatchAlarmAutoRCA-DingTalk';
 
 const sfnClient = new SFNClient({});
 const devopsClient = new DevOpsAgentClient({});

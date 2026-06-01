@@ -26,7 +26,7 @@ export const DEFAULT_CONFIG: SystemConfig = {
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
 /** SSM parameter path for the system configuration. */
-const SSM_PARAMETER_PATH = '/cloudwatch-alarm-auto-rca/config';
+const SSM_PARAMETER_PATH = '/cloudwatch-alarm-auto-rca-dingtalk/config';
 
 /**
  * Validates a SystemConfig object. Returns an array of validation error messages.

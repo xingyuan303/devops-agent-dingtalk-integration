@@ -40,7 +40,7 @@ import {
 import { writePendingInvestigation } from './pending-store';
 import { AlarmRouterOutput } from '../../shared/types';
 
-const METRIC_NAMESPACE = 'CloudWatchAlarmAutoRCA';
+const METRIC_NAMESPACE = 'CloudWatchAlarmAutoRCA-DingTalk';
 
 const cloudWatchClient = new CloudWatchClient({});
 const configManager = new ConfigManager();
