@@ -129,8 +129,6 @@ npx cdk bootstrap aws://<account-ID>/us-east-1
 
 ### 步骤五：部署
 
-> **与同账号同区域已有的同类系统并存**：本栈所有资源名均带 `dingtalk` 命名空间（栈名 `CloudwatchAlarmAutoRcaDingtalkStack`、SSM 参数 `/cloudwatch-alarm-auto-rca-dingtalk/config`、secret `cloudwatch-alarm-auto-rca-dingtalk/...`、指标命名空间 `CloudWatchAlarmAutoRCA-DingTalk`），`aws.aidevops` 事件按本栈 `agentSpaceId` 过滤，不会与其它栈冲突。**部署前先跑 `npx cdk diff` 确认全部为新建资源、无已有资源被删改。** 注意：若同区域有多套系统监听同一批 CloudWatch 告警，告警捕获规则（`aws.cloudwatch`）会各自触发、各自 RCA 并通知。
-
 ```bash
 # 完整部署（告警推送 + 对话 Bot）
 npx cdk deploy \
