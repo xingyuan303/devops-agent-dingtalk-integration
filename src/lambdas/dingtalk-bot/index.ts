@@ -1,7 +1,7 @@
 /**
  * 钉钉 Bot 对话助手 — Lambda + API Gateway 实现
  *
- * 与飞书版的核心差异（钉钉企业内部应用机器人 HTTP outgoing 模式）：
+ * 钉钉企业内部应用机器人 HTTP outgoing 模式的核心机制：
  *   1. 验签：钉钉在 HTTP header 里带 timestamp + sign，
  *      sign = base64(HMAC-SHA256(appSecret, `${timestamp}\n${appSecret}`))
  *   2. 即时回复：回调 body 里带 sessionWebhook（临时 webhook，~1.5h 有效），

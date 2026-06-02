@@ -11,7 +11,7 @@ export interface WorkflowLambdas {
   alarmRouter: lambda.IFunction;
   alarmGrouper: lambda.IFunction;
   rcaAnalyzer: lambda.IFunction;
-  /** DingTalk notifier — replaces the feishu notifier from the upstream reference. */
+  /** DingTalk notifier. */
   dingtalkNotifier: lambda.IFunction;
 }
 

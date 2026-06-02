@@ -358,7 +358,7 @@ export interface WebhookRoutingRule {
 /**
  * DingTalk webhook config with routing rules.
  *
- * 与飞书的 WebhookConfig 不同点：钉钉自定义机器人启用「加签」安全设置时，
+ * 钉钉自定义机器人启用「加签」安全设置时，
  * 每个 webhook 还需要带一个独立的 secret。
  */
 export interface DingTalkWebhookConfig {
@@ -380,7 +380,7 @@ export interface SystemConfig {
   alarmSelectionMode: 'all' | 'custom';
   selectedAlarmNames: string[];
   alarmFilters: AlarmFilterRule[];
-  /** 钉钉 webhook 路由配置（替换原 feishuWebhooks 字段） */
+  /** 钉钉 webhook 路由配置 */
   dingtalkWebhooks: DingTalkWebhookConfig[];
   rcaTimeout: number;
   retryPolicy: RetryPolicy;

@@ -51,7 +51,7 @@ function getCardTitle(report: RCAReport, notificationType: NotificationType): st
 }
 
 // -----------------------------------------------------------------------------
-// 链接：DevOps Agent 控制台 dashboard（与飞书版保持一致，只能落到列表页）
+// 链接：DevOps Agent 控制台 dashboard（只能落到列表页）
 // -----------------------------------------------------------------------------
 
 function buildReportUrl(): { label: string; url: string } {
@@ -76,7 +76,7 @@ function buildReportUrl(): { label: string; url: string } {
 /**
  * 钉钉 markdown 不支持表格。把 markdown 表格行转成纯文本（"col1 col2 col3"），
  * 跳过分隔行（|---|---|）。其余 markdown（标题/加粗/列表/链接）钉钉原生支持，
- * 无需转换——这是相对飞书 lark_md 的最大简化。
+ * 无需转换——钉钉原生支持标准 markdown。
  */
 function sanitizeAgentText(s: string): string {
   const lines = s.split('\n');

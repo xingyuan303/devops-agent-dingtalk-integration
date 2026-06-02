@@ -57,9 +57,8 @@ function webhookMatches(
 /**
  * 根据告警 namespace + 资源 tag 路由到匹配的钉钉 webhook。
  *
- * 返回 DingTalkWebhookCredential[]（含每个 webhook 的加签 secret），而不是
- * 飞书版那样只返回 URL 数组——因为钉钉发送时每个 webhook 需要用自己的
- * secret 加签。
+ * 返回 DingTalkWebhookCredential[]（含每个 webhook 的加签 secret）——因为钉钉
+ * 发送时每个 webhook 需要用自己的 secret 加签。
  *
  * - 无配置 → 返回空数组
  * - 无规则匹配 → 广播到所有配置的 webhook

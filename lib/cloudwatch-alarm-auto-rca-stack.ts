@@ -306,8 +306,8 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
           'Mitigation Timed Out',
           'Mitigation Cancelled',
         ],
-        // Scope to THIS stack's agent space so a co-deployed feishu stack
-        // (sharing the aws.aidevops source) doesn't cross-trigger this handler.
+        // Scope to THIS stack's agent space so another stack sharing the
+        // aws.aidevops event source doesn't cross-trigger this handler.
         detail: { metadata: { agent_space_id: [props.agentSpaceId] } },
       },
       description:
