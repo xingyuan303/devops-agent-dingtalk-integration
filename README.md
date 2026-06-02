@@ -6,9 +6,6 @@ CloudWatch 告警触发时，系统自动调用 DevOps Agent 进行根因调查�
 通过钉钉自定义机器人推送告警与根因/修复计划。同时提供钉钉企业应用 Bot，支持群里 @机器人
 与 DevOps Agent 对话、触发改善计划、发起根因调查。
 
-> 架构与逻辑迁移自飞书版项目 [devops-agent-feishu-integration](https://github.com/xingyuan303/devops-agent-feishu-integration)，
-> 通知与 Bot 部分替换为钉钉实现。
-
 ---
 
 ## 系统架构
@@ -132,7 +129,7 @@ npx cdk bootstrap aws://<account-ID>/us-east-1
 
 ### 步骤五：部署
 
-> **与飞书版并存部署（同账号同区域）**：本栈已做资源隔离——栈名 `CloudwatchAlarmAutoRcaDingtalkStack`、SSM 参数 `/cloudwatch-alarm-auto-rca-dingtalk/config`、secret `cloudwatch-alarm-auto-rca-dingtalk/...`、指标命名空间 `CloudWatchAlarmAutoRCA-DingTalk`、`aws.aidevops` 事件按本栈 `agentSpaceId` 过滤，均不与飞书栈冲突。**部署前先跑 `npx cdk diff` 确认全部为新建资源、无飞书资源被删改。** 注意：告警捕获规则（`aws.cloudwatch`）两栈都会触发，即每个告警飞书和钉钉都会各自 RCA 并通知（双跑预期行为）。
+> **与同账号同区域已有的同类系统并存**：本栈所有资源名均带 `dingtalk` 命名空间（栈名 `CloudwatchAlarmAutoRcaDingtalkStack`、SSM 参数 `/cloudwatch-alarm-auto-rca-dingtalk/config`、secret `cloudwatch-alarm-auto-rca-dingtalk/...`、指标命名空间 `CloudWatchAlarmAutoRCA-DingTalk`），`aws.aidevops` 事件按本栈 `agentSpaceId` 过滤，不会与其它栈冲突。**部署前先跑 `npx cdk diff` 确认全部为新建资源、无已有资源被删改。** 注意：若同区域有多套系统监听同一批 CloudWatch 告警，告警捕获规则（`aws.cloudwatch`）会各自触发、各自 RCA 并通知。
 
 ```bash
 # 完整部署（告警推送 + 对话 Bot）
@@ -168,8 +165,9 @@ npx cdk deploy \
 DingTalkBotWebhookUrl = https://xxxx.execute-api.us-east-1.amazonaws.com/prod/webhook
 ```
 
-回到钉钉开放平台 → 你的应用 → 机器人与消息推送 → **消息接收地址**填上面 URL → 保存。
-钉钉会发一次验签请求（Lambda 用 App Secret 验签后返回 200）。
+回到钉钉开放平台 → 你的应用 → 机器人 → 将「消息接收模式」设为 **HTTP 模式** → 在「消息接收地址」填上面的 URL → 保存。
+
+> 钉钉 HTTP 模式保存时**不做** URL 验证握手，只有在群里 @机器人时才会把消息（带 `timestamp`/`sign` header）POST 到该地址。确认是否配好：把机器人加进群、@它发 `menu`，查看 Bot Lambda 日志是否收到请求且验签通过。
 
 ### 步骤七：验证
 
@@ -234,21 +232,6 @@ aws ssm put-parameter --region us-east-1 \
 ```
 
 > ⚠️ 改善计划依赖窗口内有已完成的 INVESTIGATION，若近期没有调查会提示先触发一次调查。
-
----
-
-## 钉钉 vs 飞书 实现差异
-
-| 维度 | 飞书 | 钉钉 |
-|------|------|------|
-| 告警接收 | 自定义机器人 Webhook | 自定义机器人 Webhook（HMAC 加签 URL） |
-| 卡片格式 | `interactive` + lark_md（`#` 标题要转 `**bold**`） | `actionCard`/`markdown`（**原生支持 `#` 标题**） |
-| 加签 | 无（靠 token） | `sign=base64(HMAC-SHA256(secret, ts\nsecret))` 拼 URL |
-| 成功判定 | body `code!=0` | body `errcode!=0` |
-| Bot 事件 | 事件订阅 + challenge 验证 | HTTP outgoing + `timestamp`/`sign` header 验签 |
-| Bot 即时回复 | tenant_access_token + reply API | **sessionWebhook**（回调自带，无需 token） |
-| Bot 延迟推送 | 同 token 发 chat | **OpenAPI** `groupMessages/send`（sessionWebhook 已过期） |
-| Bot 交互 | 卡片按钮 `card.action.trigger` 回调 | **关键词路由**（HTTP 模式按钮无法回调后端） |
 
 ---
 
