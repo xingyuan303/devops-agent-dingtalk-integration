@@ -355,15 +355,8 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
       props?.deployDingtalkBot !== false && !!props?.dingtalkAppKey && !!props?.dingtalkAppSecret;
 
     if (shouldDeployBot) {
-      // Explicit name so the handler can reference the bot by a literal string
-      // (env var + IAM ARN) instead of a CloudFormation Ref — referencing
-      // dingtalkBotFn.functionName / grantInvoke would create a handler↔bot
-      // resource cycle (handler env→bot, handler role→bot, bot→API, rule→handler).
-      const dingtalkBotFunctionName = `${this.stackName}-DingTalkBot`;
-
       const dingtalkBotFn = new nodejs.NodejsFunction(this, 'DingTalkBotFunction', {
         runtime: lambda.Runtime.NODEJS_20_X,
-        functionName: dingtalkBotFunctionName,
         entry: path.join(__dirname, '..', 'src', 'lambdas', 'dingtalk-bot', 'index.ts'),
         handler: 'handler',
         memorySize: 512,
@@ -374,8 +367,8 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
           AGENT_SPACE_ID: props.agentSpaceId,
           CHAT_INVESTIGATION_MAPPING_TABLE_NAME: chatInvestigationMappingTable.tableName,
           EVENT_DEDUP_TABLE_NAME: eventDedupTable.tableName,
-          // self name is a literal (functionName is explicit) — no self-Ref
-          SELF_FN_NAME: dingtalkBotFunctionName,
+          // 不传 SELF_FN_NAME：bot 自调用时用运行时内置变量 AWS_LAMBDA_FUNCTION_NAME
+          // 拿自己的名字，避免 CDK 把 bot.functionName 注入自己的 env 形成自环。
         },
         bundling,
         description: 'DingTalk Bot - receives @-messages via HTTP callback, calls DevOps Agent',
@@ -385,14 +378,9 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
       eventDedupTable.grantReadWriteData(dingtalkBotFn);
 
       // investigation-event-handler fallback：找不到 SFN pending 时反调 bot 推回原 chat。
-      // 用字面量函数名 + 显式 ARN，避免对 bot 资源产生 Ref 依赖（否则成环）。
-      investigationEventHandlerFn.addEnvironment('DINGTALK_BOT_FN_NAME', dingtalkBotFunctionName);
-      investigationEventHandlerFn.addToRolePolicy(
-        new iam.PolicyStatement({
-          actions: ['lambda:InvokeFunction'],
-          resources: [`arn:aws:lambda:${this.region}:${this.account}:function:${dingtalkBotFunctionName}`],
-        })
-      );
+      // handler→bot 是单向引用，安全（bot 不反向引用 handler，不成环）。
+      investigationEventHandlerFn.addEnvironment('DINGTALK_BOT_FN_NAME', dingtalkBotFn.functionName);
+      dingtalkBotFn.grantInvoke(investigationEventHandlerFn);
 
       dingtalkBotFn.addToRolePolicy(
         new iam.PolicyStatement({

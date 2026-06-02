@@ -40,7 +40,9 @@ const DINGTALK_APP_KEY = (process.env.DINGTALK_APP_KEY ?? '').trim();
 const DINGTALK_APP_SECRET = (process.env.DINGTALK_APP_SECRET ?? '').trim();
 const AGENT_SPACE_ID = (process.env.AGENT_SPACE_ID ?? '').trim();
 const AWS_REGION_NAME = process.env.AWS_REGION ?? 'us-east-1';
-const SELF_FN_NAME = process.env.SELF_FN_NAME ?? '';
+// AWS_LAMBDA_FUNCTION_NAME 是 Lambda 运行时自动注入的内置变量，拿到本函数自己的
+// 名字用于异步自调用。不用 CDK 注入 SELF_FN_NAME，避免 bot 在自己的 env 里 Ref 自己（自环）。
+const SELF_FN_NAME = process.env.AWS_LAMBDA_FUNCTION_NAME ?? '';
 
 // ---------------------------------------------------------------------------
 // 客户端
