@@ -197,7 +197,7 @@ aws cloudwatch set-alarm-state \
 # 只 RCA 指定告警（白名单）
 aws ssm put-parameter --region us-east-1 \
   --name /cloudwatch-alarm-auto-rca-dingtalk/config --overwrite --type String \
-  --value '{"version":"1.0.0","alarmSelectionMode":"custom","selectedAlarmNames":["EC2-HighCPU"],"alarmFilters":[],"dingtalkWebhooks":[{"url":"https://oapi.dingtalk.com/robot/send?access_token=xxx","secret":"SECxxx","name":"默认群","routingRules":[]}],"rcaTimeout":600,"retryPolicy":{"maxRetries":1,"initialDelay":5,"backoffMultiplier":2},"groupingWindow":120,"enabledNamespaces":["AWS/EC2","AWS/RDS"],"retentionDays":90}'
+  --value '{"version":"1.0.0","alarmSelectionMode":"custom","selectedAlarmNames":["EC2-HighCPU"],"alarmFilters":[],"dingtalkWebhooks":[{"url":"https://oapi.dingtalk.com/robot/send?access_token=xxx","secret":"SECxxx","name":"默认群","routingRules":[]}],"rcaTimeout":600,"retryPolicy":{"maxRetries":1,"initialDelay":5,"backoffMultiplier":2},"groupingWindow":120,"retentionDays":90}'
 ```
 
 筛选规则（`alarmFilters[]`，exclude 优先于 include）：

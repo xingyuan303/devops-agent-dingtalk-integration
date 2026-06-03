@@ -111,7 +111,6 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
         rcaTimeout: 600,
         retryPolicy: { maxRetries: 1, initialDelay: 5, backoffMultiplier: 2 },
         groupingWindow: 120,
-        enabledNamespaces: ['AWS/EC2', 'AWS/RDS', 'AWS/Lambda', 'AWS/ECS'],
         retentionDays: 90,
       }),
     });
