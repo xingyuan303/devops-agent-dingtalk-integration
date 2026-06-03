@@ -3,7 +3,7 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as targets from 'aws-cdk-lib/aws-events-targets';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as cr from 'aws-cdk-lib/custom-resources';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
@@ -90,29 +90,53 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
     // SSM Parameter Store
     // =========================================================================
 
-    const configParameter = new ssm.StringParameter(this, 'SystemConfig', {
-      parameterName: '/cloudwatch-alarm-auto-rca-dingtalk/config',
-      description: 'CloudWatch Alarm Auto RCA system configuration (DingTalk)',
-      stringValue: JSON.stringify({
-        version: '1.0.0',
-        alarmSelectionMode: 'all',
-        selectedAlarmNames: [],
-        alarmFilters: [],
-        dingtalkWebhooks: props?.dingtalkWebhookUrl
-          ? [
-              {
-                url: props.dingtalkWebhookUrl,
-                secret: props.dingtalkWebhookSecret ?? '',
-                name: '默认告警群',
-                routingRules: [],
-              },
-            ]
-          : [],
-        rcaTimeout: 600,
-        retryPolicy: { maxRetries: 1, initialDelay: 5, backoffMultiplier: 2 },
-        groupingWindow: 120,
-        retentionDays: 90,
-      }),
+    // System configuration parameter — SEEDED ONCE on first deploy and never
+    // overwritten by later `cdk deploy`s. Runtime edits (webhook groups,
+    // routing rules) via `aws ssm put-parameter` therefore persist forever:
+    // onCreate uses Overwrite:false + ignores ParameterAlreadyExists, and there
+    // is no onUpdate call, so stack updates never touch the parameter value.
+    const configParameterName = '/cloudwatch-alarm-auto-rca-dingtalk/config';
+    const configParameterArn = `arn:aws:ssm:${this.region}:${this.account}:parameter${configParameterName}`;
+
+    new cr.AwsCustomResource(this, 'SeedSystemConfig', {
+      onCreate: {
+        service: 'SSM',
+        action: 'putParameter',
+        parameters: {
+          Name: configParameterName,
+          Type: 'String',
+          Overwrite: false,
+          Value: JSON.stringify({
+            version: '1.0.0',
+            alarmSelectionMode: 'all',
+            selectedAlarmNames: [],
+            alarmFilters: [],
+            dingtalkWebhooks: props?.dingtalkWebhookUrl
+              ? [
+                  {
+                    url: props.dingtalkWebhookUrl,
+                    secret: props.dingtalkWebhookSecret ?? '',
+                    name: '默认告警群',
+                    routingRules: [],
+                  },
+                ]
+              : [],
+            rcaTimeout: 600,
+            retryPolicy: { maxRetries: 1, initialDelay: 5, backoffMultiplier: 2 },
+            groupingWindow: 120,
+            retentionDays: 90,
+          }),
+        },
+        physicalResourceId: cr.PhysicalResourceId.of(configParameterName),
+        ignoreErrorCodesMatching: 'ParameterAlreadyExists',
+      },
+      // No onUpdate / onDelete: the parameter value is owned by runtime, not CFN.
+      policy: cr.AwsCustomResourcePolicy.fromStatements([
+        new iam.PolicyStatement({
+          actions: ['ssm:PutParameter'],
+          resources: [configParameterArn],
+        }),
+      ]),
     });
 
     // =========================================================================
@@ -198,11 +222,15 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
     // IAM Permissions
     // =========================================================================
 
-    configParameter.grantRead(alarmRouterFn);
-    configParameter.grantRead(alarmGrouperFn);
-    configParameter.grantRead(rcaAnalyzerFn);
-    configParameter.grantRead(dingtalkNotifierFn);
-    configParameter.grantRead(investigationEventHandlerFn);
+    const configReadPolicy = new iam.PolicyStatement({
+      actions: ['ssm:GetParameter'],
+      resources: [configParameterArn],
+    });
+    alarmRouterFn.addToRolePolicy(configReadPolicy);
+    alarmGrouperFn.addToRolePolicy(configReadPolicy);
+    rcaAnalyzerFn.addToRolePolicy(configReadPolicy);
+    dingtalkNotifierFn.addToRolePolicy(configReadPolicy);
+    investigationEventHandlerFn.addToRolePolicy(configReadPolicy);
 
     alarmGroupTable.grantReadWriteData(alarmGrouperFn);
     workflowExecutionTable.grantReadWriteData(alarmRouterFn);

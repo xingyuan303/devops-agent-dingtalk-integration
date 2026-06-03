@@ -156,6 +156,8 @@ npx cdk deploy \
 | `deployDingtalkBot` | ❌ | `false` 关闭 Bot，默认按 AppKey/Secret 是否提供自动判断 |
 | `devopsAgentWebhookSecretName` | ❌ | Secrets Manager secret 名，默认 `cloudwatch-alarm-auto-rca-dingtalk/devops-agent-webhook` |
 
+> `dingtalkWebhookUrl` / `dingtalkWebhookSecret` 仅在**首次部署**时用于初始化 SSM 配置（seed-once）。之后增改群、加路由规则请直接改 SSM 配置参数（见下文「SSM 配置参数」），重新 `cdk deploy` 不会覆盖、用新的 `-c` 值也不会生效。
+
 ### 步骤六：回填钉钉消息接收地址（仅 Bot）
 
 部署完成后 CDK 输出：
@@ -170,8 +172,8 @@ DingTalkBotWebhookUrl = https://xxxx.execute-api.us-east-1.amazonaws.com/prod/we
 ### 步骤七：验证
 
 ```bash
-# 验证告警推送：把 SNS... 不，本架构是 EventBridge 直接捕获告警，
-# 直接手动把任意告警置为 ALARM 即可
+# 验证告警推送：本架构由 EventBridge 直接捕获告警状态变化，
+# 手动把任意已存在的告警置为 ALARM 即可触发
 aws cloudwatch set-alarm-state \
   --alarm-name "任意已存在的告警名" \
   --state-value ALARM \
@@ -233,6 +235,52 @@ aws ssm put-parameter --region us-east-1 \
 
 ---
 
+## SSM 配置参数
+
+路径：`/cloudwatch-alarm-auto-rca-dingtalk/config`。Lambda 每 5 分钟自动刷新，改完**无需重新部署**。
+
+```json
+{
+  "version": "1.0.0",
+  "alarmSelectionMode": "all",          // "all"=所有告警都 RCA；"custom"=只 RCA 白名单
+  "selectedAlarmNames": [],             // custom 模式下的告警名白名单
+  "alarmFilters": [                     // 过滤规则（exclude 优先于 include）
+    {"type": "namespace",    "value": "AWS/EC2",   "action": "include"},
+    {"type": "name_pattern", "value": "^prod-.*",  "action": "include"},
+    {"type": "tag",          "value": "env=production", "action": "include"}
+  ],
+  "dingtalkWebhooks": [                 // 钉钉群 Webhook + 加签 secret + 路由规则
+    {
+      "url": "https://oapi.dingtalk.com/robot/send?access_token=xxx",
+      "secret": "SECxxx",               // 自定义机器人加签 secret；未启用加签则留空 ""
+      "name": "默认告警群",
+      "routingRules": []                // 空=catch-all（收全部告警）
+    }
+  ],
+  "rcaTimeout": 600,                    // RCA 等待 DevOps Agent 调查的超时（秒）
+  "retryPolicy": {"maxRetries": 1, "initialDelay": 5, "backoffMultiplier": 2},
+  "groupingWindow": 120,                // 同资源告警聚合窗口（秒）
+  "retentionDays": 90                   // DynamoDB 记录 TTL（天）
+}
+```
+
+字段说明：
+- `alarmFilters[]` 每条 = `type`(`namespace` 精确 / `name_pattern` 正则 / `tag` 资源标签 `key=value`) + `value` + `action`(`include`/`exclude`)。`exclude` 优先于 `include`；`alarmSelectionMode='custom'` 优先于 `alarmFilters`。
+- `dingtalkWebhooks[].routingRules[]` 每条 = `field`(`namespace`/`tag`/`alarmName`) + `pattern` + `match`(`equals`/`contains`/`regex`)。一条告警发给**所有命中的群**；空 `routingRules` = catch-all；无任何群命中时广播兜底。
+- `tag` 过滤/路由按需查询：仅当配置里存在 tag 规则时，才调用 `tag:GetResources` 拉资源标签（无 tag 规则则零额外 API 调用）。支持 alarm-router 能拼出 ARN 的服务（EC2/RDS/Lambda/ELB/SQS/DynamoDB/S3/ECS/SNS/ElastiCache/OpenSearch/Kinesis/EFS/Redshift/CloudFront/GameLift/Step Functions/EKS）。
+
+> **配置持久化（seed-once）**：该参数由 CDK 在**首次部署时创建一次默认值**，之后的 `cdk deploy` **不会覆盖**它。用 `aws ssm put-parameter` 改的群、路由规则会**永久保留**。
+
+验证当前生效的配置：
+
+```bash
+aws ssm get-parameter --region us-east-1 \
+  --name /cloudwatch-alarm-auto-rca-dingtalk/config \
+  --query Parameter.Value --output text
+```
+
+---
+
 ## CDK 部署的资源
 
 | 资源 | 类型 | 说明 |
@@ -244,7 +292,7 @@ aws ssm put-parameter --region us-east-1 \
 | DingTalkBotApi | API Gateway | Bot HTTP 回调端点（可选） |
 | AlarmRCAWorkflow | Step Functions | 工作流编排 |
 | CloudWatchAlarmRule / DevOpsAgentInvestigationRule | EventBridge | 告警 / Agent 事件捕获 |
-| SystemConfig | SSM Parameter | 系统配置 |
+| SeedSystemConfig | 自定义资源 → SSM 参数 | 系统配置（seed-once：首次部署创建，之后不覆盖） |
 | WorkflowFailureAlarm / NotificationFailureAlarm | CloudWatch Alarm | 自监控 |
 
 ---
