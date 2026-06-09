@@ -654,6 +654,63 @@ async function updateRecord(
   }
 }
 
+/**
+ * Atomically claims the "mitigation card sent" slot on this task's record so
+ * only the FIRST Mitigation Completed event dispatches a card.
+ *
+ * The DevOps Agent may emit several Mitigation Completed events for one task
+ * (it re-generates the mitigation plan multiple times, each a separate
+ * execution). Without this guard phase-2 would send one card per event.
+ *
+ * Returns true if this caller won the slot (should dispatch), false if a card
+ * was already sent (skip). Fails OPEN on unexpected errors so a transient
+ * DynamoDB issue never drops the only card.
+ */
+async function claimMitigationCardSlot(rec: PendingRecord): Promise<boolean> {
+  const tableName = process.env.WORKFLOW_EXECUTION_TABLE_NAME;
+  if (!tableName) return true; // no store to dedup against → prefer sending
+
+  try {
+    await getDocClient().send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { executionId: rec.executionId, createdAt: rec.createdAt },
+        UpdateExpression: 'SET mitigationCardSent = :true',
+        ConditionExpression: 'attribute_not_exists(mitigationCardSent)',
+        ExpressionAttributeValues: { ':true': true },
+      })
+    );
+    return true;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'ConditionalCheckFailedException') {
+      return false; // a card was already sent for this task → skip duplicate
+    }
+    console.warn('[InvestigationEventHandler] claimMitigationCardSlot error, failing open', err);
+    return true;
+  }
+}
+
+/**
+ * Releases the mitigation-card slot (removes the flag) so a later Mitigation
+ * event can retry. Called only when dispatch failed after a successful claim,
+ * to avoid permanently losing the card. Best-effort.
+ */
+async function releaseMitigationCardSlot(rec: PendingRecord): Promise<void> {
+  const tableName = process.env.WORKFLOW_EXECUTION_TABLE_NAME;
+  if (!tableName) return;
+  try {
+    await getDocClient().send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { executionId: rec.executionId, createdAt: rec.createdAt },
+        UpdateExpression: 'REMOVE mitigationCardSent',
+      })
+    );
+  } catch (err) {
+    console.warn('[InvestigationEventHandler] releaseMitigationCardSlot failed', err);
+  }
+}
+
 // -----------------------------------------------------------------------------
 // "Generate mitigation plan" trigger (the console button equivalent)
 // -----------------------------------------------------------------------------
@@ -1021,6 +1078,21 @@ async function handleMitigationEvent(event: InvestigationEvent): Promise<void> {
 
   const mitigationExecutionId = await findMitigationExecutionId(eventTaskId);
 
+  // Per-task dedup: the agent may emit multiple Mitigation Completed events for
+  // one task; only the first one should produce a card.
+  if (!(await claimMitigationCardSlot(record))) {
+    console.log(
+      JSON.stringify({
+        level: 'INFO',
+        message: 'Mitigation card already sent for task; skipping duplicate',
+        taskId: eventTaskId,
+        detailType,
+      })
+    );
+    await emitMetric('MitigationCardDeduped', 1);
+    return;
+  }
+
   let markdown = '';
   if (mitigationExecutionId) {
     try {
@@ -1070,6 +1142,8 @@ async function handleMitigationEvent(event: InvestigationEvent): Promise<void> {
   } catch (err) {
     console.error('[InvestigationEventHandler] Phase-2 dispatch failed', err);
     await emitMetric('MitigationCardDispatchFailed', 1);
+    // Release the slot so a subsequent Mitigation event can retry the card.
+    await releaseMitigationCardSlot(record);
   }
 }
 
