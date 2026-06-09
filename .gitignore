@@ -1,4 +1,5 @@
 node_modules
+
 dist
 cdk.out
 coverage
@@ -9,3 +10,7 @@ coverage
 *.tsbuildinfo
 .vscode
 .idea
+
+# Local SSM config backups — may contain webhook URLs + signing secrets
+*-backup.json
+*.backup.json
