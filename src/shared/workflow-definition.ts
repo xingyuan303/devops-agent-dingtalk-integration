@@ -76,8 +76,10 @@ export function isValidWorkflowTransitionSequence(sequence: readonly WorkflowSta
  * Workflow:
  *   [Start] → InvokeAlarmRouter → CheckFiltered?
  *     → Yes (filtered=true) → RecordFiltered → [End]
- *     → No → InvokeAlarmGrouper → CheckShouldWait?
- *       → Yes → WaitForGroupWindow → InvokeRCAAnalyzer
+ *     → No → InvokeAlarmGrouper → CheckIsNewGroup?
+ *       → Yes (isNewGroup=true, owner) → InvokeRCAAnalyzer (immediately)
+ *       → No (joined an active group → duplicate within dedup window)
+ *            → RecordSuppressed → [End]
  *       → No → InvokeRCAAnalyzer
  *   InvokeRCAAnalyzer (.waitForTaskToken) → CheckRCAStatus?
  *     → "completed" → InvokeDingTalkNotifier(rca_complete) → RecordSuccess
@@ -128,23 +130,17 @@ export function buildWorkflowDefinition(
     retryOnServiceExceptions: true,
   });
 
-  // --- Step 4: Check if should wait for grouping window ---
-  const checkShouldWait = new sfn.Choice(scope, 'CheckShouldWait');
+  // --- Step 4: Check if this execution owns the group (dedup) ---
+  // Only the alarm that CREATED the group (isNewGroup=true) runs the RCA, and it
+  // runs immediately (no wait). Alarms that joined an existing group within the
+  // resource dedup window were appended by the grouper and stop here, so we
+  // never trigger a duplicate investigation or orphan a waitForTaskToken.
+  const checkIsNewGroup = new sfn.Choice(scope, 'CheckIsNewGroup');
 
-  // --- Step 5: Wait for grouping window ---
-  const waitForGroupWindow = new sfn.Wait(scope, 'WaitForGroupWindow', {
-    time: sfn.WaitTime.secondsPath('$.waitSeconds'),
-  });
-
-  const prepareWaitSeconds = new sfn.Pass(scope, 'PrepareWaitSeconds', {
-    parameters: {
-      'groupId.$': '$.groupId',
-      'alarms.$': '$.alarms',
-      'isNewGroup.$': '$.isNewGroup',
-      'shouldWait.$': '$.shouldWait',
-      'waitUntil.$': '$.waitUntil',
-      'waitSeconds': 120,
-    },
+  // --- Terminal state for alarms suppressed by the resource dedup window ---
+  const recordSuppressed = new sfn.Pass(scope, 'RecordSuppressed', {
+    result: sfn.Result.fromObject({ outcome: 'suppressed_duplicate' }),
+    resultPath: '$.workflowResult',
   });
 
   // --- Step 6: Invoke RCAAnalyzer (.waitForTaskToken pattern) ---
@@ -207,14 +203,12 @@ export function buildWorkflowDefinition(
     .when(sfn.Condition.booleanEquals('$.filtered', true), recordFiltered)
     .otherwise(invokeAlarmGrouper);
 
-  invokeAlarmGrouper.next(checkShouldWait);
+  invokeAlarmGrouper.next(checkIsNewGroup);
 
-  checkShouldWait
-    .when(
-      sfn.Condition.booleanEquals('$.shouldWait', true),
-      prepareWaitSeconds.next(waitForGroupWindow).next(invokeRCAAnalyzer)
-    )
-    .otherwise(invokeRCAAnalyzer);
+  // Owner (new group) → run RCA immediately. Joined alarms → suppressed terminal.
+  checkIsNewGroup
+    .when(sfn.Condition.booleanEquals('$.isNewGroup', true), invokeRCAAnalyzer)
+    .otherwise(recordSuppressed);
 
   invokeRCAAnalyzer.next(checkRCAStatus);
 
