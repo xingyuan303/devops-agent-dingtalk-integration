@@ -95,6 +95,11 @@ export interface AlarmGrouperOutput {
   isNewGroup: boolean;
   shouldWait: boolean;
   waitUntil?: string;
+  /**
+   * True when the alarm joined an existing active group and was suppressed as a
+   * duplicate within the resource dedup window (no new investigation is run).
+   */
+  suppressed?: boolean;
 }
 
 // -----------------------------------------------------------------------------
@@ -375,6 +380,19 @@ export interface RetryPolicy {
   backoffMultiplier: number;
 }
 
+/**
+ * 按告警名的每日限频。可选，默认关闭——不配或 enabled=false 时完全不生效，
+ * 对未启用的部署无任何行为变化。
+ */
+export interface FrequencyCapConfig {
+  /** 总开关，默认关 */
+  enabled: boolean;
+  /** 每个告警名每个自然日最多触发几次调查 */
+  maxPerDay: number;
+  /** 自然日按哪个 UTC 偏移"零点"清零，如 8 = UTC+8（北京） */
+  utcOffsetHours: number;
+}
+
 export interface SystemConfig {
   version: string;
   alarmSelectionMode: 'all' | 'custom';
@@ -386,4 +404,6 @@ export interface SystemConfig {
   retryPolicy: RetryPolicy;
   groupingWindow: number;
   retentionDays: number;
+  /** 可选：按告警名的每日限频（默认关闭） */
+  frequencyCap?: FrequencyCapConfig;
 }

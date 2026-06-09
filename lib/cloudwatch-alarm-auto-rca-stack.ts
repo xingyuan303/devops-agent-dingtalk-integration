@@ -86,6 +86,17 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
+    // 按告警名的每日限频计数表。仅当 SSM config 里 frequencyCap.enabled=true 时
+    // 才会被用到；未启用时表始终存在但保持空。按 (alarmName, dayBucket) 计数，
+    // TTL 自动过期。
+    const frequencyCapTable = new dynamodb.Table(this, 'FrequencyCapTable', {
+      partitionKey: { name: 'alarmName', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'dayBucket', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'ttl',
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+
     // =========================================================================
     // SSM Parameter Store
     // =========================================================================
@@ -148,6 +159,7 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
       ALARM_GROUP_TABLE_NAME: alarmGroupTable.tableName,
       DEAD_LETTER_TABLE_NAME: deadLetterTable.tableName,
       CHAT_INVESTIGATION_MAPPING_TABLE_NAME: chatInvestigationMappingTable.tableName,
+      FREQUENCY_CAP_TABLE_NAME: frequencyCapTable.tableName,
       SSM_CONFIG_PATH: '/cloudwatch-alarm-auto-rca-dingtalk/config',
     };
 
@@ -234,6 +246,8 @@ export class CloudwatchAlarmAutoRcaStack extends cdk.Stack {
 
     alarmGroupTable.grantReadWriteData(alarmGrouperFn);
     workflowExecutionTable.grantReadWriteData(alarmRouterFn);
+    // 按告警名每日限频计数（原子自增）
+    frequencyCapTable.grantReadWriteData(alarmRouterFn);
     workflowExecutionTable.grantReadWriteData(rcaAnalyzerFn);
     workflowExecutionTable.grantReadWriteData(investigationEventHandlerFn);
     deadLetterTable.grantWriteData(dingtalkNotifierFn);
