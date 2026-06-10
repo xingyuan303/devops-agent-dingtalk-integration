@@ -255,12 +255,32 @@ async function findRecordByTaskId(
 
 async function fetchSummaryMarkdown(
   executionId: string,
-  recordType: 'investigation_summary_md' | 'mitigation_summary_md'
+  recordType: 'investigation_summary_md' | 'mitigation_summary_md',
+  recordId?: string
 ): Promise<string> {
   if (!AGENT_SPACE_ID) {
     console.warn('[InvestigationEventHandler] AGENT_SPACE_ID not configured; skip journal fetch');
     return '';
   }
+
+  const extract = (content: unknown): string | undefined => {
+    if (typeof content === 'string') return content;
+    if (content && typeof content === 'object') {
+      const c = content as Record<string, unknown>;
+      if (typeof c.text === 'string') return c.text;
+      if (typeof c.markdown === 'string') return c.markdown as string;
+      if (typeof c.body === 'string') return c.body as string;
+    }
+    return undefined;
+  };
+
+  // When the event gives us the exact summary record id, match by it and list
+  // ALL record types (so a renamed/unexpected recordType still resolves). The
+  // query stays scoped to THIS executionId, and we only ever return the record
+  // whose recordId equals the event's summary_record_id — so it can never pull
+  // a different investigation's content. Falls back to the recordType scan if
+  // the exact record isn't found.
+  const matchById = !!recordId;
 
   let nextToken: string | undefined;
   const summaryParts: string[] = [];
@@ -274,24 +294,25 @@ async function fetchSummaryMarkdown(
         executionId,
         limit: 100,
         nextToken,
-        recordType,
+        ...(matchById ? {} : { recordType }),
       })
     );
     for (const r of resp.records ?? []) {
-      if (!r.content) continue;
-      let text: string | undefined;
-      if (typeof r.content === 'string') text = r.content;
-      else if (typeof r.content === 'object' && r.content !== null) {
-        const c = r.content as Record<string, unknown>;
-        if (typeof c.text === 'string') text = c.text;
-        else if (typeof c.markdown === 'string') text = c.markdown as string;
-        else if (typeof c.body === 'string') text = c.body as string;
+      if (matchById && r.recordId !== recordId) continue;
+      const text = extract(r.content);
+      if (text) {
+        summaryParts.push(text);
+        if (matchById) return text; // exact record found — return immediately
       }
-      if (text) summaryParts.push(text);
     }
     nextToken = resp.nextToken;
     pageCount++;
   } while (nextToken && pageCount < MAX_PAGES);
+
+  // Exact-id match requested but not found → fall back to the recordType scan.
+  if (matchById && summaryParts.length === 0) {
+    return fetchSummaryMarkdown(executionId, recordType);
+  }
 
   return summaryParts.join('\n\n');
 }
@@ -711,6 +732,86 @@ async function releaseMitigationCardSlot(rec: PendingRecord): Promise<void> {
   }
 }
 
+/**
+ * Max number of empty Mitigation Completed events to tolerate before giving up
+ * and dispatching a (content-less) fallback card. The agent emits several
+ * Mitigation Completed events per task (~2 min apart); deferring the empty ones
+ * lets a later, settled event deliver the actual content, while this cap
+ * guarantees the user still gets a card if content never materializes.
+ */
+const MAX_EMPTY_MITIGATION_ATTEMPTS = 3;
+
+/**
+ * Atomically increments the per-record empty-fetch counter and returns the new
+ * value. Used to bound how long we defer dispatch while waiting for the agent
+ * to publish the mitigation summary. Fails toward dispatching (returns the cap)
+ * so a DynamoDB hiccup never permanently withholds the card.
+ */
+async function bumpEmptyAttempts(rec: PendingRecord): Promise<number> {
+  const tableName = process.env.WORKFLOW_EXECUTION_TABLE_NAME;
+  if (!tableName) return MAX_EMPTY_MITIGATION_ATTEMPTS;
+  try {
+    const r = await getDocClient().send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { executionId: rec.executionId, createdAt: rec.createdAt },
+        UpdateExpression: 'ADD mitigationEmptyAttempts :one',
+        ExpressionAttributeValues: { ':one': 1 },
+        ReturnValues: 'UPDATED_NEW',
+      })
+    );
+    return Number(r.Attributes?.mitigationEmptyAttempts ?? MAX_EMPTY_MITIGATION_ATTEMPTS);
+  } catch (err) {
+    console.warn('[InvestigationEventHandler] bumpEmptyAttempts failed, forcing dispatch', err);
+    return MAX_EMPTY_MITIGATION_ATTEMPTS;
+  }
+}
+
+/**
+ * Resolves the mitigation execution and fetches its summary markdown, with a
+ * short in-handler retry (~15s). The Mitigation Completed event can fire a few
+ * seconds before the mitigation execution / summary journal is queryable; these
+ * quick retries catch fast-settling content so we dispatch promptly instead of
+ * deferring to the next event (~2 min later). If still empty after the quick
+ * retries, the caller's defer logic waits for a later event.
+ */
+async function resolveMitigationMarkdown(
+  taskId: string,
+  summaryRecordId?: string
+): Promise<{ markdown: string; mitigationExecutionId?: string }> {
+  const RETRIES = 3;
+  const DELAY_MS = 5000;
+  let mitigationExecutionId: string | undefined;
+  let markdown = '';
+
+  for (let attempt = 1; attempt <= RETRIES; attempt++) {
+    mitigationExecutionId = await findMitigationExecutionId(taskId);
+    if (mitigationExecutionId) {
+      try {
+        markdown = await fetchSummaryMarkdown(
+          mitigationExecutionId,
+          'mitigation_summary_md',
+          summaryRecordId
+        );
+      } catch (err) {
+        console.warn('[InvestigationEventHandler] fetchSummaryMarkdown(mitigation) failed', err);
+      }
+    }
+    if (markdown.trim().length > 0) break; // got content → stop retrying
+    if (attempt < RETRIES) {
+      console.log(JSON.stringify({
+        level: 'INFO',
+        message: 'Phase-2 summary not ready; quick retry',
+        taskId,
+        attempt,
+        mitigationExecutionId: mitigationExecutionId ?? null,
+      }));
+      await new Promise((resolve) => setTimeout(resolve, DELAY_MS));
+    }
+  }
+  return { markdown, mitigationExecutionId };
+}
+
 // -----------------------------------------------------------------------------
 // "Generate mitigation plan" trigger (the console button equivalent)
 // -----------------------------------------------------------------------------
@@ -958,7 +1059,7 @@ async function handleInvestigationEvent(event: InvestigationEvent): Promise<void
   let markdown = '';
   if (executionIdFromEvent) {
     try {
-      markdown = await fetchSummaryMarkdown(executionIdFromEvent, 'investigation_summary_md');
+      markdown = await fetchSummaryMarkdown(executionIdFromEvent, 'investigation_summary_md', event.detail.data.summary_record_id);
     } catch (err) {
       console.warn('[InvestigationEventHandler] fetchSummaryMarkdown(investigation) failed', err);
     }
@@ -1076,10 +1177,52 @@ async function handleMitigationEvent(event: InvestigationEvent): Promise<void> {
     return;
   }
 
-  const mitigationExecutionId = await findMitigationExecutionId(eventTaskId);
+  // Resolve the mitigation execution + summary, with a short in-handler retry
+  // (~15s) to catch content that settles a few seconds after the event. If it's
+  // still empty after the quick retries, the content-aware defer logic below
+  // waits for a later event.
+  const { markdown, mitigationExecutionId } = await resolveMitigationMarkdown(
+    eventTaskId,
+    event.detail.data.summary_record_id
+  );
 
-  // Per-task dedup: the agent may emit multiple Mitigation Completed events for
-  // one task; only the first one should produce a card.
+  console.log(
+    JSON.stringify({
+      level: 'INFO',
+      message: 'Phase-2 markdown resolved',
+      taskId: eventTaskId,
+      mitigationExecutionId,
+      markdownLen: markdown.length,
+    })
+  );
+
+  // Content-aware dedup: if the summary came back empty, defer — the agent emits
+  // several Mitigation Completed events per task, and a later (settled) one
+  // usually carries the content. Only after MAX_EMPTY_MITIGATION_ATTEMPTS do we
+  // give up and dispatch a content-less fallback card so the user still gets one.
+  const hasContent = markdown.trim().length > 0;
+  if (!hasContent) {
+    const attempts = await bumpEmptyAttempts(record);
+    if (attempts < MAX_EMPTY_MITIGATION_ATTEMPTS) {
+      console.log(JSON.stringify({
+        level: 'INFO',
+        message: 'Phase-2 summary empty; deferring for a later event',
+        taskId: eventTaskId,
+        attempts,
+      }));
+      await emitMetric('MitigationEmptyDeferred', 1);
+      return;
+    }
+    console.log(JSON.stringify({
+      level: 'WARN',
+      message: 'Phase-2 summary still empty after max attempts; dispatching fallback card',
+      taskId: eventTaskId,
+      attempts,
+    }));
+  }
+
+  // Claim the card slot now that we have content (or exhausted retries) so
+  // exactly one card is dispatched per task.
   if (!(await claimMitigationCardSlot(record))) {
     console.log(
       JSON.stringify({
@@ -1092,30 +1235,6 @@ async function handleMitigationEvent(event: InvestigationEvent): Promise<void> {
     await emitMetric('MitigationCardDeduped', 1);
     return;
   }
-
-  let markdown = '';
-  if (mitigationExecutionId) {
-    try {
-      markdown = await fetchSummaryMarkdown(mitigationExecutionId, 'mitigation_summary_md');
-    } catch (err) {
-      console.warn('[InvestigationEventHandler] fetchSummaryMarkdown(mitigation) failed', err);
-    }
-  } else {
-    console.warn(
-      '[InvestigationEventHandler] Could not resolve mitigation execution for task',
-      { taskId: eventTaskId }
-    );
-  }
-
-  console.log(
-    JSON.stringify({
-      level: 'INFO',
-      message: 'Phase-2 markdown resolved',
-      taskId: eventTaskId,
-      mitigationExecutionId,
-      markdownLen: markdown.length,
-    })
-  );
 
   const rcaReport = buildMitigationReport({ record, event, markdown });
   if (mitigationExecutionId) {
