@@ -39,6 +39,7 @@ CloudWatch 告警触发时，系统自动调用 DevOps Agent 进行根因调查�
 ## 功能特性
 
 - **自动告警捕获**：EventBridge 捕获 CloudWatch ALARM 状态变化
+- **多区域覆盖**：主管道部署在一个区域（默认 us-east-1），其余区域的告警经 EventBridge 跨区域转发到主区域统一处理（见「多区域部署」）
 - **智能过滤 + 聚合**：all/custom 选择模式 + namespace / 正则 / 资源标签过滤；同资源 2 分钟聚合
 - **自动根因分析**：HMAC webhook 触发 DevOps Agent，事件驱动回流（不占用 Lambda 计费时长）
 - **双卡片推送**：第一条根因分析卡片，第二条修复计划卡片
@@ -64,9 +65,10 @@ CloudWatch 告警触发时，系统自动调用 DevOps Agent 进行根因调查�
 ## 前置条件
 
 - Node.js >= 20
-- AWS CLI 已配置（`aws configure`），区域 us-east-1
+- AWS CLI 已配置（`aws configure`）
 - AWS CDK CLI（`npm install -g aws-cdk`）
-- 已创建 AWS DevOps Agent Space
+- 已创建 AWS DevOps Agent Space（**主区域默认 us-east-1**——即主管道与 `aws.aidevops` 回流事件所在区域）
+- 若告警分布在多个区域，先读「多区域部署」一节
 
 > **注意**：本项目用 `@aws-sdk/client-devops-agent` npm 包（已内置 DevOps Agent API 定义），
 > 无需手动注入 service model，开箱即用。
@@ -124,14 +126,18 @@ npm install
 ### 步骤四：CDK Bootstrap（首次）
 
 ```bash
+# 主区域（Agent Space 所在区域）
 npx cdk bootstrap aws://<account-ID>/us-east-1
+# 如启用多区域告警转发，远端区域也各 bootstrap 一次（见「多区域部署」）
+npx cdk bootstrap aws://<account-ID>/us-west-2
+npx cdk bootstrap aws://<account-ID>/us-east-2
 ```
 
 ### 步骤五：部署
 
 ```bash
-# 完整部署（告警推送 + 对话 Bot）
-npx cdk deploy \
+# 完整部署（主栈 + 跨区域转发栈 + 对话 Bot）
+npx cdk deploy --all \
   -c agentSpaceId="你的-agent-space-id" \
   -c dingtalkWebhookUrl="https://oapi.dingtalk.com/robot/send?access_token=xxx" \
   -c dingtalkWebhookSecret="SECxxx" \
@@ -139,12 +145,14 @@ npx cdk deploy \
   -c dingtalkAppSecret="你的-app-secret"
 
 # 仅告警推送（不含对话 Bot）
-npx cdk deploy \
+npx cdk deploy --all \
   -c agentSpaceId="你的-agent-space-id" \
   -c dingtalkWebhookUrl="https://oapi.dingtalk.com/robot/send?access_token=xxx" \
   -c dingtalkWebhookSecret="SECxxx" \
   -c deployDingtalkBot=false
 ```
+
+> `--all` 会同时部署主栈与各跨区域转发栈（`AlarmForwarder-*`）。只用单区域时，把 `bin/app.ts` 的 `REMOTE_ALARM_REGIONS` 设为 `[]`（不创建转发栈），或改用 `npx cdk deploy CloudwatchAlarmAutoRcaDingtalkStack`。
 
 | context 参数 | 必填 | 说明 |
 |---|---|---|
@@ -181,7 +189,39 @@ aws cloudwatch set-alarm-state \
   --region us-east-1
 
 # 验证对话 Bot：钉钉群里 @机器人 发送 "menu"
+
+# 验证多区域转发：在远端区域把任意告警置为 ALARM，
+# 确认主区域（us-east-1）Step Functions 被触发、钉钉群收到卡片
+aws cloudwatch set-alarm-state \
+  --alarm-name "远端区域任意已存在的告警名" \
+  --state-value ALARM --state-reason "Testing cross-region forwarding" \
+  --region us-west-2
 ```
+
+---
+
+## 多区域部署（跨区域告警转发）
+
+**为什么需要**：CloudWatch 告警的状态变化事件只在**告警所在区域**的 EventBridge 默认总线上发出。主 RCA 管道（Step Functions + 调查 webhook + 回流处理 + 钉钉推送）只部署在**一个**区域，因此其它区域的告警必须跨区域转发过来，否则不会触发调查。
+
+**DevOps Agent 侧不用操心**：一个 Agent Space 就能发现并调查关联账号**所有区域**的资源，无需每个区域各建一个（官方：[AWS DevOps Agent Supported Regions](https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-supported-regions.html)）。要按区域处理的只有「告警捕获」这一环。
+
+**怎么配**：编辑 `bin/app.ts` 顶部两个常量：
+
+```ts
+const PRIMARY_REGION = 'us-east-1';                       // 主管道 + Agent Space 所在区域
+const REMOTE_ALARM_REGIONS = ['us-west-2', 'us-east-2'];  // 其余有告警的区域，改成你自己的；[] = 仅单区域
+```
+
+**机制**：`lib/alarm-forwarder-stack.ts`（`AlarmForwarderStack`）部署到每个远端区域，捕获本区域 `state=ALARM` 的告警事件，转发到 `PRIMARY_REGION` 的**默认事件总线**；主栈的 `CloudWatchAlarmRule` 原样接住。转发事件保留原始 `region` / `account` / `detail`，因此资源 ARN 仍按告警真正所在区域拼，主管道无需改动；转发用的 IAM 角色由 CDK 自动创建。
+
+**约束 / 注意**：
+
+- 跨区域只能 target **默认（或经典自定义）总线**，不能是 v2 自定义总线，否则 EventBridge 拒绝（[官方说明](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-cross-region.html)）。本项目打的就是主区域默认总线，合法。
+- **同账号**跨区域免总线资源策略；若告警分布在**不同成员账号**，还需在主区域默认总线加资源策略放行来源账号，并把转发栈部署到各账号。
+- 聚合（2 分钟）与每日限频都在主区域统一做，远端只负责转发，不会重复触发。
+
+**部署**：远端区域先各 `cdk bootstrap` 一次（见步骤四），再 `npx cdk deploy --all`（会一起部署 `AlarmForwarder-us-west-2`、`AlarmForwarder-us-east-2`）。
 
 ---
 
@@ -314,6 +354,7 @@ aws ssm get-parameter --region us-east-1 \
 | DingTalkBotApi | API Gateway | Bot HTTP 回调端点（可选） |
 | AlarmRCAWorkflow | Step Functions | 工作流编排 |
 | CloudWatchAlarmRule / DevOpsAgentInvestigationRule | EventBridge | 告警 / Agent 事件捕获 |
+| ForwardCloudWatchAlarmRule（`AlarmForwarder-*` 栈，每个远端区域一个） | EventBridge | 把远端区域 ALARM 事件跨区域转发到主区域默认总线 |
 | SeedSystemConfig | 自定义资源 → SSM 参数 | 系统配置（seed-once：首次部署创建，之后不覆盖） |
 | WorkflowFailureAlarm / NotificationFailureAlarm | CloudWatch Alarm | 自监控 |
 
@@ -334,7 +375,7 @@ npm run synth        # 生成 CloudFormation 模板
 ## 清理
 
 ```bash
-npx cdk destroy
+npx cdk destroy --all
 ```
 
 ---
