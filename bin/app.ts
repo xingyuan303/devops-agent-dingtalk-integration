@@ -2,13 +2,21 @@
 import 'source-map-support/register';
 import * as cdk from 'aws-cdk-lib';
 import { CloudwatchAlarmAutoRcaStack } from '../lib/cloudwatch-alarm-auto-rca-stack';
+import { AlarmForwarderStack } from '../lib/alarm-forwarder-stack';
 
 const app = new cdk.App();
+
+// Agent Space + 主 RCA 管道所在区域。aws.aidevops 调查回流事件也落在这里，
+// 因此 InvestigationEventHandler / 钉钉通知必须在这个区域。
+const PRIMARY_REGION = 'us-east-1';
+// 其余有告警、但不部署主管道的区域。这些区域的 CloudWatch 告警会被跨区域
+// 转发到 PRIMARY_REGION 的默认事件总线，由主栈的 CloudWatchAlarmRule 接住。
+const REMOTE_ALARM_REGIONS = ['us-west-2', 'us-east-2'];
 
 new CloudwatchAlarmAutoRcaStack(app, 'CloudwatchAlarmAutoRcaDingtalkStack', {
   env: {
     account: process.env.CDK_DEFAULT_ACCOUNT,
-    region: process.env.CDK_DEFAULT_REGION,
+    region: PRIMARY_REGION, // 固定到 Agent Space 区域，避免与 CLI 默认区域不一致
   },
 
   // ── DingTalk webhook (custom robot) for alarm notifications ─────────────
@@ -34,3 +42,17 @@ new CloudwatchAlarmAutoRcaStack(app, 'CloudwatchAlarmAutoRcaDingtalkStack', {
   // Disable bot deployment if you only need alarm push (saves cost).
   deployDingtalkBot: app.node.tryGetContext('deployDingtalkBot') !== 'false',
 });
+
+// ── Cross-region alarm forwarding ──────────────────────────────────────────
+// 为每个远端区域部署一个轻量转发栈：把本区域的 CloudWatch ALARM 事件转发到
+// PRIMARY_REGION 的默认事件总线。主栈（部署在 PRIMARY_REGION）的
+// CloudWatchAlarmRule 会接住这些转发事件，无需其它改动。
+for (const region of REMOTE_ALARM_REGIONS) {
+  new AlarmForwarderStack(app, `AlarmForwarder-${region}`, {
+    env: {
+      account: process.env.CDK_DEFAULT_ACCOUNT,
+      region,
+    },
+    destinationRegion: PRIMARY_REGION,
+  });
+}
